@@ -24,10 +24,11 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 'use strict'
 // One scene that plays by itself. Everything is drawn on one canvas in "units": the picture is at least
 // 768 units high and 1000 wide, whatever the screen. World x runs along the street; the camera follows the truck.
-const cv = document.getElementById('c'), g = cv.getContext('2d', { alpha: false })
-const TAU = Math.PI * 2, SP = 900            // SP: distance between two bins
+const cv = document.getElementById('c'); let g = cv.getContext('2d', { alpha: false })
+const TAU = Math.PI * 2, HOUSES = 900        // distance between two houses
 let W = 1024, H = 768, S = 1, quality = 1, ROAD = 603
 
+const icons = new Map()
 function resize() {
   const w = innerWidth, h = innerHeight
   const u = Math.min(h / 768, w / 1000)       // css pixels in a unit
@@ -35,10 +36,9 @@ function resize() {
   let d = Math.min(devicePixelRatio || 1, 2) * quality
   d = Math.min(d, Math.sqrt(2.6e6 / (w * h)))  // an older iPad fills this many pixels easily
   cv.width = Math.round(w * d); cv.height = Math.round(h * d)
-  S = u * d
+  S = u * d; icons.clear()
 }
-addEventListener('resize', resize); resize()
-
+addEventListener('resize', resize)
 // ---- small helpers
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v
 const lerp = (a, b, t) => a + (b - a) * t
@@ -56,23 +56,50 @@ const oval = (x, y, a, b, c) => { g.beginPath(); g.ellipse(x, y, Math.max(0, a),
 const poly = (p, c) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fillStyle = c; g.fill() }
 const line = (p, w, c) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.lineWidth = w; g.strokeStyle = c; g.lineCap = g.lineJoin = 'round'; g.stroke() }
 
+// ---- the trucks. sp: from one stop to the next; crack: where the lava is after a stop; cx: where the truck
+// stands on the screen; obj: where what it empties stands; long: half of what must clear the lava
+const REST = [['fold', .7], ['crush', 2.2], ['drive', 4.2]]
+const RIGS = {
+  side: { sp: 900, crack: 450, cx: .47, obj: 100, long: 350, body: ['#3cae4b', '#2b8a3a', '#26202c', '#15111a'], work: [['reach', 1], ['grab', .4], ['lift', 2.1], ['dump', 3], ['lower', 1.8], ['release', .4], ...REST] },
+  front: { sp: 1400, crack: 812, cx: .325, obj: 550, long: 350, body: ['#f28c28', '#c4660f', '#3a1226', '#200812'], work: [['reach', 1], ['grab', .9], ['lift', 1.8], ['dump', 2.2], ['lower', 1.5], ['release', 1.1], ['fold', .6], ['crush', 2], ['drive', 4.6]] },
+  rear: { sp: 1200, crack: 480, cx: .58, obj: -440, long: 350, body: ['#2f86d8', '#1f62a6', '#14224a', '#0a1128'], work: [['reach', 1], ['grab', .5], ['lift', 2.1], ['dump', 3], ['lower', 1.6], ['release', .5], ...REST] },
+  hoe: { sp: 1300, crack: 560, cx: .64, obj: -345, long: 300, work: [['dig', 1.3], ['scoop', .8], ['raise', 1.3], ['tip', 1.1], ['dig', 1.3], ['scoop', .8], ['raise', 1.3], ['tip', 1.1], ['back', .9], ['tipbed', 2.8], ['drive', 4.4]] }
+}
+const ORDER = Object.keys(RIGS), MATE = -285  // the dump truck keeps this far from the backhoe
+const STINT = 20                              // seconds after which the next job is the last: with the change of trucks a turn is about 30
+
 // ---- state
-let time = 0, stop = 0, truckX = 0, prevX = 0, speed = 0
+let time = 0, truckX = 0, speed = 0
+let type = 'side', rig = RIGS.side, PHASES = rig.work, base = 0, stop = 0, stint = 0
+let change = null, off = 0, pop = 1, cx = rig.cx // while one truck leaves and the next one comes
 let phase = 0, pt = 0                         // which step of the work, and seconds into it
 let ex = 0, extreme = false, lastExtreme = -9 // ex goes from 0 (street) to 1 (extreme)
-let honk = 0, shake = 0, wipe = 0, jump = { h: 0, rot: 0, air: false }
+let honk = 0, shake = 0, wipe = 0, leaps = 0
+let jump = { h: 0, rot: 0, air: false }, mate = { h: 0, rot: 0, air: false }
 let emitted = 0, blade = 0, nextBoom = 1.5, btn = 0
-const PHASES = [['reach', 1], ['grab', .4], ['lift', 1.7], ['dump', 2.2], ['lower', 1.4], ['release', .4], ['fold', .7], ['crush', 2.4], ['drive', 4.2]]
-const bins = new Map(), bits = [], hopper = [], load = []
+let scoops = 0, bed = 0, tilt = 0, spoil = 0  // the dump truck: scoops in it, how full it looks, how far it is tipped, what it tipped out
+const bins = new Map(), bits = [], hopper = []
 const KINDS = ['banana', 'can', 'apple', 'bag', 'box', 'fish', 'sock', 'bottle', 'pizza']
 const BINS = ['#2f7fd6', '#2fa35a', '#e2574c', '#8a5bd1', '#e88b1a']
 
 function bin(i) {
-  if (!bins.has(i)) bins.set(i, { i, color: BINS[mod(i, BINS.length)], wob: 0, lid: 0, x: i * SP + 100, sx: 0, sy: 0 })
+  if (!bins.has(i)) bins.set(i, { i, color: BINS[mod(i + ORDER.indexOf(type), BINS.length)], wob: 0, lid: 0, amt: 1, goal: 1, x: base + i * rig.sp + rig.obj, sx: 0, sy: 0 })
   return bins.get(i)
 }
-for (let i = 0; i < 22; i++) load.push({ k: pick(KINDS), x: -220, y: -120, r: rnd(0, TAU) })
 const slot = i => [-222 + (i / 5 | 0) * 27 + (i % 2) * 6, -122 - (i % 5) * 23]
+const loads = {}; for (const k of ORDER) loads[k] = Array.from({ length: 22 }, (_, i) => ({ k: pick(KINDS), x: slot(i)[0], y: slot(i)[1], r: rnd(0, TAU) }))
+let load = loads.side
+
+function send(to) {                           // the next truck, please
+  if (change) { if (change.out) change.to = to; else change.next = to; return }
+  if (to == type) { honk = 1; play.honk(); return }
+  change = { t: 0, out: true, to }; play.go()
+}
+function swap(to) {
+  type = to; rig = RIGS[to]; PHASES = rig.work; load = loads[to]
+  base = truckX; stop = phase = pt = stint = off = 0; leaps++
+  bins.clear(); hopper.length = 0; blade = scoops = bed = tilt = spoil = 0
+}
 
 // ---- sound: all made here, nothing to load
 let ac, out, engine, engineGain, engineFilter, rumble, noise
@@ -119,6 +146,9 @@ const play = {
   clunk() { hiss(900, 200, .12, .5); tone('square', 130, 60, .12, .16) },
   clatter() { hiss(rnd(700, 3000), rnd(300, 900), rnd(.06, .16), .3, 0, 3); if (Math.random() < .35) tone('triangle', rnd(700, 1500), rnd(500, 900), .08, .08) },
   crush() { tone('triangle', 260, 120, 1.1, .15); for (let i = 0; i < 9; i++) hiss(rnd(500, 1700), 200, .16, .4, .25 + i * .11, 2) },
+  go() { tone('sawtooth', 110, 300, .8, .12); hiss(600, 2200, .7, .12) },
+  beep(n) { for (let i = 0; i < n; i++) tone('square', 980, 980, .2, .07, i * .42) },
+  dirt() { hiss(rnd(250, 700), 120, rnd(.12, .3), .5, 0, .8) },
   psh() { hiss(5000, 2500, .5, .13, 0, .6) },
   pop() { tone('sine', 300, 900, .12, .25); play.clatter() },
   boom(v = .7) { hiss(400, 45, 1.3, v, 0, .5, 'lowpass'); tone('sine', 95, 32, .8, v * .7) },
@@ -137,6 +167,7 @@ function toss(k, x, y, vx, vy, more = {}) { if (bits.length < 160) bits.push({ k
 const puff = (x, y, size, c, vx = 0, vy = -40) => toss('puff', x, y, vx, vy, { size, color: c, life: 1, max: 1 })
 
 // ---- touch
+const choices = () => ORDER.map((k, i) => ({ k, x: 78 + i * 128, y: H - 76, r: 56 }))
 const button = () => ({ x: W - 96, y: H - 92, r: 74 })
 let camX = 0, CX = 0
 function tap(px, py) {
@@ -149,9 +180,10 @@ function tap(px, py) {
     }
     return
   }
-  for (const q of bins.values()) if (Math.abs(x - q.sx) < 75 && Math.abs(y - q.sy) < 95) {
+  for (const c of choices()) if (Math.hypot(x - c.x, y - c.y) < c.r + 8) return send(c.k)
+  if (!change) for (const q of bins.values()) if (q.amt > .1 && Math.abs(x - q.sx) < (type == 'side' || type == 'rear' ? 75 : 110) && Math.abs(y - q.sy) < 95) {
     q.wob = 1; q.lid = 1; play.pop()
-    for (let i = 0; i < (extreme ? 12 : 6); i++) toss(pick(KINDS), q.sx + camX - CX, q.sy - 55, rnd(-190, 190), rnd(-640, -380))
+    for (let i = 0; i < (extreme ? 12 : 6); i++) toss(type == 'hoe' ? 'dirt' : pick(KINDS), q.sx + camX - CX, q.sy - 55, rnd(-190, 190), rnd(-640, -380))
     return
   }
   honk = 1; play.honk()                       // anywhere else is the truck
@@ -162,7 +194,7 @@ for (const n of ['touchend', 'pointerup', 'click']) document.addEventListener(n,
 
 // ---- the work
 const lift = () => 62 * ease(ex)              // how much higher the big wheels carry the truck
-function hand() {                             // where the claw is, in the truck's own units, and how it is turned
+function sideHand() {                         // where the claw is, in the truck's own units, and how it is turned
   const n = PHASES[phase][0], t = clamp(pt / PHASES[phase][1]), low = 15 + lift()
   const curve = t => { const s = 1 - t; return [s * s * 100 + 2 * s * t * 330 + t * t * 125, s * s * low + 2 * s * t * -180 + t * t * -378] }
   let p = [105, -118], rot = 0, open = .6, holds = false
@@ -179,59 +211,144 @@ function hand() {                             // where the claw is, in the truck
   if (n == 'fold') { const e = ease(t); p = [lerp(100, 105, e), lerp(low, -118, e)]; open = 1 - .4 * e }
   return { x: p[0], y: p[1], rot, open, holds }
 }
+const spin = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]
+function frontHand() {                        // the middle of the dumpster on the forks
+  const n = PHASES[phase][0], t = clamp(pt / PHASES[phase][1]), low = -50 + lift(), rest = [329, -284, -1.45], down = [450, low, 0]
+  const at = (a, b, e) => a.map((v, i) => lerp(v, b[i], e))
+  const curve = t => { const s = 1 - t; return [s * s * 450 + 2 * s * t * 470 + t * t * 175, s * s * low + 2 * s * t * -430 + t * t * -402, -.35 * ease(t * 2) - 1.95 * ease((t - .4) / .6)] }
+  let p = rest, holds = false
+  if (n == 'reach') p = at(rest, down, ease(t))
+  if (n == 'grab') { p = down; holds = t > .97 }
+  if (n == 'lift') { p = curve(ease(t)); holds = true }
+  if (n == 'dump') { p = curve(1); holds = true; if (t > .3 && t < .8) { p[1] += Math.sin(pt * 34) * 6; p[2] += Math.sin(pt * 34) * .05 } }
+  if (n == 'lower') { p = curve(1 - ease(t)); holds = true }
+  if (n == 'release') p = down
+  if (n == 'fold') p = at(down, rest, ease(t))
+  return { x: p[0], y: p[1], rot: p[2], holds }
+}
+const HINGE = [-372, -118]
+function rearHand() {                         // the bin on the tipper, which turns about a hinge on the lip
+  const n = PHASES[phase][0], t = clamp(pt / PHASES[phase][1]), m = lift()
+  let a = 0, drop = 0, plate = 1.7, holds = false
+  if (n == 'reach') plate = 1.7 * (1 - ease(t))
+  if (n == 'grab') { plate = 0; holds = true; drop = 1 - ease(t) }
+  if (n == 'lift') { plate = 0; holds = true; a = 2.2 * ease(t) }
+  if (n == 'dump') { plate = 0; holds = true; a = 2.2 + (t > .25 && t < .85 ? Math.sin(pt * 38) * .07 : 0) }
+  if (n == 'lower') { plate = 0; holds = true; a = 2.2 * (1 - ease(t)) }
+  if (n == 'release') { plate = 0; holds = t < .95; drop = ease(t) }
+  if (n == 'fold') plate = 1.7 * ease(t)
+  const v = spin(-68, 73, a)
+  return { x: HINGE[0] + v[0], y: HINGE[1] + v[1] + drop * m, rot: a, plate: a + plate, holds }
+}
+function hoeHand() {                          // the bucket of the backhoe
+  const n = PHASES[phase][0], t = ease(pt / PHASES[phase][1]), second = phase > 3, m = 40 * ease(ex)
+  const rest = [-218, -165, .2], over = [-345, -352, 0], dig = [-385, (second ? -5 : -40) + m, 1.9], end = [-315, (second ? 5 : -15) + m, 0]
+  const at = (a, b, e) => a.map((v, i) => lerp(v, b[i], e))
+  let p = rest, full = false
+  if (n == 'dig') { p = at(second ? [over[0], over[1], 2.2] : rest, dig, t); p[1] -= Math.sin(t * Math.PI) * (second ? 0 : 60) }
+  if (n == 'scoop') { p = at(dig, end, t); full = t > .5 }
+  if (n == 'raise') { p = at(end, over, t); full = true }
+  if (n == 'tip') { p = at(over, [over[0], over[1], 2.2], clamp(t * 2.2)); full = t < .3 }
+  if (n == 'back') p = at([over[0], over[1], 2.2], rest, t)
+  return { x: p[0], y: p[1], rot: p[2], full, holds: false }
+}
+const HANDS = { side: sideHand, front: frontHand, rear: rearHand, hoe: hoeHand }, hand = () => HANDS[type]()
+const POUR = { side: [66, 104, -322, 58, -120], front: [92, 126, -345, 58, -120], rear: [-354, -340, -190, -338, -108] }
 function begin(n) {
+  if (type == 'front' && n == 'release') play.beep(3)
+  if (n == 'dig') play.arm(false, 1.2)
+  if (n == 'scoop') { play.dirt(); play.crush() }
+  if (n == 'raise') { play.arm(true, 1.2); bin(stop).goal = phase < 4 ? .55 : 0 }
+  if (n == 'tip') emitted = 0
+  if (n == 'tipbed') { play.arm(true, 1); play.beep(5); emitted = 0 }
+  if (n == 'drive') leaps++
   if (n == 'reach') { play.psh(); play.arm(false, 1) }
   if (n == 'grab') play.clunk()
-  if (n == 'lift') play.arm(true, 1.7)
+  if (n == 'lift') play.arm(true, PHASES[phase][1])
   if (n == 'dump') emitted = 0
-  if (n == 'lower') play.arm(false, 1.4)
+  if (n == 'lower') play.arm(false, PHASES[phase][1])
   if (n == 'release') { play.clunk(); shake = Math.max(shake, .25) }
   if (n == 'crush') play.crush()
 }
+const crackX = i => base + i * rig.sp + rig.crack
+function leap(j, x, e, dt) {                  // how high something at x is over the nearest lava
+  const u = (x - crackX(Math.round((x - base - rig.crack) / rig.sp))) / rig.long, was = j.air
+  j.air = Math.abs(u) < 1 && e > .5; j.h = j.rot = 0
+  if (Math.abs(u) < 1) {
+    const flip = leaps % 3 != 0
+    j.h = (1 - u * u) * (flip ? 172 : 160) * e
+    j.rot = flip ? -TAU * ease((u + .8) / 1.6) * (e > .99 ? 1 : 0) : u * .66 * e * (1 - u * u)
+  }
+  if (j.air && !was) play.jump()
+  if (!j.air && was && extreme) { shake = 1; play.boom(.8); for (let i = 0; i < 12; i++) puff(x + rnd(-250, 250), ROAD, rnd(20, 44), '#8d7466', rnd(-160, 160), rnd(-130, -20)) }
+}
 function step(dt) {
-  time += dt
+  time += dt; stint += dt
   ex = clamp(ex + (extreme ? dt : -dt) / 1.1)
-  const e = ease(ex)
+  const e = ease(ex), before = truckX + off
+  let jumped = false
   wipe = Math.max(0, wipe - dt * 1.3); honk = Math.max(0, honk - dt * 1.1); shake = Math.max(0, shake - dt * 1.8); btn = Math.max(0, btn - dt * 4)
+  cx = lerp(cx, rig.cx, clamp(dt * 5))
 
-  pt += dt
-  if (pt >= PHASES[phase][1]) {
-    pt -= PHASES[phase][1]
-    if (PHASES[phase][0] == 'drive') { stop++; for (const k of bins.keys()) if (k < stop - 2) bins.delete(k) }
-    phase = (phase + 1) % PHASES.length; begin(PHASES[phase][0])
+  if (change) {                               // one drives off to the right, the next comes from the left
+    change.t += dt
+    if (change.out) {
+      const k = clamp(change.t / .9); off = k * k * W * 1.3; pop = 1 - ease(k * 1.6)
+      if (k >= 1) { swap(change.to); change.out = false; change.t = 0; off = -W * 1.3; jumped = true }
+    } else {
+      const k = clamp(change.t / 1.3); off = -(1 - k) * (1 - k) * W * 1.3; pop = ease(k * 1.6)
+      if (k >= 1) { const next = change.next; change = null; off = 0; pop = 1; if (next && next != type) send(next); else begin(PHASES[0][0]) }
+    }
+  } else {
+    pt += dt
+    if (pt >= PHASES[phase][1]) {
+      const left = pt - PHASES[phase][1]
+      if (PHASES[phase][0] == 'drive') { stop++; for (const k of bins.keys()) if (k < stop - 2) bins.delete(k) }
+      let next = (phase + 1) % PHASES.length
+      if (PHASES[next][0] == 'tipbed' && scoops < 4) next++
+      if (PHASES[next][0] == 'drive' && stint > STINT) { pt = PHASES[phase][1]; send(ORDER[(ORDER.indexOf(type) + 1) % ORDER.length]) }
+      else { phase = next; pt = left; begin(PHASES[phase][0]) }
+    }
   }
   const n = PHASES[phase][0], t = clamp(pt / PHASES[phase][1])
   for (let i = stop - 1; i < stop + 3; i++) bin(i)
 
   // drive on, and in extreme leap over the lava between two houses
-  prevX = truckX
-  truckX = (stop + (n == 'drive' ? ease(t) : 0)) * SP
-  speed = (truckX - prevX) / dt
-  const u = (truckX - (stop + .5) * SP) / 350, was = jump.air
-  jump.air = n == 'drive' && Math.abs(u) < 1 && e > .5
-  if (n == 'drive' && Math.abs(u) < 1) {
-    const flip = mod(stop, 2) == 1
-    jump.h = (1 - u * u) * (flip ? 172 : 165) * e
-    jump.rot = flip ? -TAU * ease((u + .8) / 1.6) * (e > .99 ? 1 : 0) : u * .3 * e * (1 - u * u) * 2.2
-  } else { jump.h = 0; jump.rot = 0 }
-  if (jump.air && !was) play.jump()
-  if (!jump.air && was && extreme) { shake = 1; play.boom(.8); for (let i = 0; i < 14; i++) puff(truckX + rnd(-280, 280), ROAD, rnd(20, 44), '#8d7466', rnd(-160, 160), rnd(-130, -20)) }
+  let creep = 0                               // the front loader noses its forks into the dumpster
+  if (type == 'front') creep = 100 * (n == 'grab' ? ease(t) : n == 'release' ? 1 - ease(t) : n == 'lift' || n == 'dump' || n == 'lower' ? 1 : 0)
+  if (!change || change.out) truckX = base + (stop + (n == 'drive' ? ease(t) : 0)) * rig.sp + creep
+  const at = truckX + off
+  if (!jumped) speed = (at - before) / dt
+  leap(jump, at, e, dt); if (type == 'hoe') leap(mate, at + MATE, e, dt)
 
   // trash falls out of the bin
-  if (n == 'dump') {
-    const due = t < .34 ? 0 : Math.floor(clamp((t - .34) / .4) * 12)
+  if (n == 'dump' && !change) {
+    const due = t < .34 ? 0 : Math.floor(clamp((t - .34) / .4) * 12), [x0, x1, y, to, floor] = POUR[type]
     while (emitted < due) {
       emitted++; play.clatter()
-      hopper.push({ k: pick(KINDS), x: rnd(66, 104), y: -322, vy: rnd(20, 120), vx: rnd(-14, 14), r: rnd(0, TAU), vr: rnd(-6, 6), floor: -120 - ((emitted - 1) / 3 | 0) * 21, to: 58 + ((emitted - 1) % 3) * 23 })
+      hopper.push({ k: pick(KINDS), x: rnd(x0, x1), y, vy: rnd(20, 120), r: rnd(0, TAU), vr: rnd(-6, 6), floor: floor - ((emitted - 1) / 3 | 0) * 21, to: to + ((emitted - 1) % 3) * 23 })
     }
   }
+  // earth falls out of the bucket into the dump truck
+  if (n == 'tip' && !change) {
+    const due = Math.floor(clamp((t - .25) / .5) * 14)
+    while (emitted < due) { emitted++; if (emitted % 3 == 1) play.dirt(); if (emitted == 14) scoops++; hopper.push({ k: 'dirt', x: -345 + rnd(-34, 34), y: -335, vy: rnd(20, 90), r: rnd(0, TAU), vr: rnd(-5, 5), floor: -225 - bed * 40, to: -345 + rnd(-90, 90) }) }
+  }
   for (const q of hopper) if (q.y < q.floor) { q.vy += 1050 * dt; q.y = Math.min(q.floor, q.y + q.vy * dt); q.x = lerp(q.x, q.to, dt * 3); q.r += q.vr * dt }
+  if (type == 'hoe') {
+    for (let i = hopper.length; i--;) if (hopper[i].y >= hopper[i].floor) hopper.splice(i, 1)
+    const tipping = n == 'tipbed' && !change
+    tilt = tipping ? .8 * (t < .3 ? ease(t / .3) : t > .78 ? 1 - ease((t - .78) / .22) : 1) : Math.max(0, tilt - dt * 2)
+    if (tipping && t > .25) {
+      bed = Math.max(0, bed - dt * 1.1); if (t > .7) scoops = 0
+      if (bed > 0) { spoil = Math.min(1, spoil + dt * 1.1); if (Math.random() < dt * 40) { toss('dirt', at - 495 + rnd(-20, 20), ROAD - 90 + rnd(-30, 20), rnd(-130, 10), rnd(-120, 40), { life: .9 }); if (Math.random() < .3) play.dirt() } }
+    } else if (!tipping) bed = lerp(bed, scoops / 4, clamp(dt * 4))
+  }
 
   // the blade pushes it back and squeezes
-  blade = n == 'crush' ? (t < .55 ? ease(t / .55) : 1 - ease((t - .55) / .45)) : 0
+  blade = n == 'crush' && !change ? (t < .55 ? ease(t / .55) : 1 - ease((t - .55) / .45)) : 0
   if (n == 'crush') {
-    const bx = 128 - blade * 150
-    if (t < .55) for (const q of hopper) q.x = Math.min(q.x, bx - 14)
+    if (t < .55) for (const q of hopper) q.x = type == 'rear' ? Math.max(q.x, -372 + blade * 110) : Math.min(q.x, 114 - blade * 150)
     else if (hopper.length) {
       for (const q of hopper) load.push({ k: q.k, x: q.x, y: q.y, r: q.r })
       hopper.length = 0; while (load.length > 45) load.shift()
@@ -240,14 +357,14 @@ function step(dt) {
   }
   load.forEach((q, i) => { const s = slot(i); q.x = lerp(q.x, s[0], clamp(dt * 5)); q.y = lerp(q.y, s[1], clamp(dt * 5)) })
 
-  for (const q of bins.values()) { q.wob = Math.max(0, q.wob - dt * 1.3); q.lid = Math.max(0, q.lid - dt * 1.5) }
+  for (const q of bins.values()) { q.wob = Math.max(0, q.wob - dt * 1.3); q.lid = Math.max(0, q.lid - dt * 1.5); q.amt = lerp(q.amt, q.goal, clamp(dt * 5)) }
 
   // smoke, flames, lava
-  const back = truckX - 75, top = ROAD - 340 - lift() - jump.h
-  if (Math.random() < dt * (n == 'drive' ? 16 : 5) && !jump.rot) puff(back - 60 * e, top - 50 * e, rnd(9, 18), e > .5 ? '#4a4048' : '#e9eef0', -speed * .1 - 20, rnd(-90, -50))
+  const hoe = type == 'hoe', back = at + (hoe ? 98 : -75), top = ROAD - (hoe ? 225 : 340) - lift() - jump.h
+  if (Math.random() < dt * (n == 'drive' || change ? 16 : 5) && !jump.rot) puff(back - 60 * e, top - 50 * e, rnd(9, 18), e > .5 ? '#4a4048' : '#e9eef0', -speed * .1 - 20, rnd(-90, -50))
   if (e > .5) {
     if (Math.random() < dt * 26) toss('lava', camX - CX + W * .2 + rnd(-14, 14), ROAD - 385, rnd(-130, 130), rnd(-440, -210), { size: rnd(6, 15), life: 2.2, back: true })
-    if (Math.random() < dt * 5) toss('lava', (stop + .5) * SP + rnd(-60, 60), ROAD + 10, rnd(-70, 70), rnd(-430, -200), { size: rnd(5, 11), life: 1.3 })
+    if (Math.random() < dt * 5) toss('lava', crackX(stop) + rnd(-60, 60), ROAD + 10, rnd(-70, 70), rnd(-430, -200), { size: rnd(5, 11), life: 1.3 })
     if ((nextBoom -= dt) < 0) {
       nextBoom = rnd(3.5, 6); play.boom(.5); shake = Math.max(shake, .5)
       for (let i = 0; i < 34; i++) toss('lava', camX - CX + W * .2 + rnd(-24, 24), ROAD - 385, rnd(-330, 330), rnd(-690, -300), { size: rnd(8, 24), life: 2.6, back: true })
@@ -261,7 +378,7 @@ function step(dt) {
     else { b.vy += (b.back ? 620 : 1300) * dt; if (b.k != 'lava' && b.vy > 0 && b.y > ROAD + 60) { b.y = ROAD + 60; b.vy *= -.35; b.vx *= .6; b.vr *= .4 } }
   }
   if (on()) {
-    const v = clamp(speed / 320), a = ac.currentTime
+    const v = clamp(Math.abs(speed) / 320), a = ac.currentTime
     engine.frequency.setTargetAtTime(62 + v * 55 + (jump.air ? 50 : 0) - ex * 8, a, .08)
     engineFilter.frequency.setTargetAtTime(320 + v * 380 + ex * 250, a, .1)
     engineGain.gain.setTargetAtTime(.09 + v * .1 + ex * .05, a, .1)
@@ -272,6 +389,7 @@ function step(dt) {
 // ---- drawing: trash
 function trash(k, x, y, r, s = 1) {
   g.save(); g.translate(x, y); g.rotate(r); g.scale(s, s)
+  if (k == 'dirt') { const c = mix('#7a4e2c', '#2c1a1e', ease(ex)); disc(-3, 0, 10, c); disc(7, 3, 7, c); disc(2, -5, 5, mix('#9c6a3f', '#ff7a1f', ease(ex))) }
   if (k == 'banana') { g.beginPath(); g.arc(0, -9, 16, .35, 2.8); g.lineWidth = 9; g.lineCap = 'round'; g.strokeStyle = '#ffd52e'; g.stroke(); disc(14, -3, 3, '#7a5a20') }
   if (k == 'can') { box(-9, -14, 18, 28, 4, '#e5433d'); box(-9, -5, 18, 8, 0, '#fff'); box(-8, -15, 16, 4, 2, '#cfd6da') }
   if (k == 'apple') { disc(0, -9, 8, '#e23b3b'); disc(0, 10, 8, '#e23b3b'); box(-4, -10, 8, 20, 2, '#fff1cf'); line([0, -16, 3, -22], 3, '#6b4522') }
@@ -365,9 +483,9 @@ function background(e) {
   hills(.28, ROAD - 125, 30, mix('#7cc872', '#54272f', e))
   if (e > 0) tornado(e)
   g.fillStyle = mix('#69bd5c', '#3f2229', e); g.fillRect(0, ROAD - 108, W, 60)
-  const first = Math.floor((camX - CX) / SP) - 1
-  for (let i = first; i < first + 4 + W / SP; i++) {
-    const x = (i + .5) * SP - camX + CX
+  const first = Math.floor((camX - CX) / HOUSES) - 1
+  for (let i = first; i < first + 4 + W / HOUSES; i++) {
+    const x = (i + .5) * HOUSES - camX + CX
     tree(x - 235, i, e); tree(x + 440, i + 50, e); house(x, i, e); tree(x + 215, i + 9, e)
   }
   // the street
@@ -377,9 +495,10 @@ function background(e) {
   g.fillStyle = mix('#eef0f1', '#8b7370', e); g.fillRect(0, ROAD + 38, W, 12)
   g.fillStyle = mix('#cdd3d6', '#6a5455', e); g.fillRect(0, ROAD + 50, W, H)
   for (let x = -mod(camX - CX, 180); x < W; x += 180) line([x, ROAD + 52, x - 40, H], 3, mix('#b3bbc0', '#4c3a3e', e))
-  if (e > 0) for (let i = first; i < first + 3 + W / SP; i++) crack((i + .5) * SP - camX + CX, e)
+  if (e > 0) for (let i = stop - 2; i < stop + 3; i++) { const x = crackX(i) - camX + CX; if (x > -150 && x < W + 150) crack(x, e * pop) }
 }
 function crack(x, e) {                        // the lava he jumps over
+  if (e < .02) return
   const a = 95 * e, y0 = ROAD - 44, y1 = ROAD + 74, edge = []
   for (let k = 0; k <= 6; k++) edge.push([k % 2 ? 13 : -10, lerp(y0, y1, k / 6)])
   const shape = m => [...edge.flatMap(([j, y]) => [x - a * m + j * e, y]), ...edge.slice().reverse().flatMap(([j, y]) => [x + a * m - j * e, y])]
@@ -399,7 +518,7 @@ function drawBin(x, y, r, c, s, lid, shade = 1) {
 }
 function wheel(x, r, e) {
   const y = -r; disc(x, y, r, '#23262c')
-  g.save(); g.translate(x, y); g.rotate(truckX / r)
+  g.save(); g.translate(x, y); g.rotate((truckX + off) / r)
   if (e > 0) for (let i = 0; i < 14; i++) { g.rotate(TAU / 14); box(-7, -r - 7 * e, 14, 16, 3, '#23262c') }
   disc(0, 0, r * .62, mix('#e8ecef', '#ffb52e', e)); disc(0, 0, r * .42, mix('#aab3ba', '#e2331f', e))
   for (let i = 0; i < 6; i++) { g.rotate(TAU / 6); disc(0, -r * .5, r * .07, '#3b4048') }
@@ -407,42 +526,45 @@ function wheel(x, r, e) {
 }
 function truck(e) {
   const m = 62 * e, r = 46 + 42 * e, n = PHASES[phase][0]
-  const green = mix('#3cae4b', '#26202c', e), dark = mix('#2b8a3a', '#15111a', e), cab = mix('#fdfdfb', '#e2331f', e), shade = mix('#dfe4e6', '#b01f16', e)
+  const c4 = RIGS[type].body, rear = type == 'rear', green = mix(c4[0], c4[2], e), dark = mix(c4[1], c4[3], e), cab = mix('#fdfdfb', '#e2331f', e), shade = mix('#dfe4e6', '#b01f16', e)
   const lit = honk > 0 && Math.sin(honk * 32) > -.2
   g.save(); g.translate(0, -m)
   // the pipes, first so that they rise from behind the body
   for (const [px, k] of [[-100, 1], [-52, .8]]) {
     const top = -302 - (18 + 72 * e) * k
     line([px, -290, px, top + 8, px - 16 * e, top], 14 + 9 * e, mix('#8b949b', '#d9dfe6', e)); if (e > .2) line([px - 5, -290, px - 5, top + 14], 4, '#ffffff')
-    if (e > .4) { const big = n == 'drive' || honk > 0 ? 1.5 : .75; g.save(); g.translate(px - 16 * e, top); g.rotate(-.25 - (n == 'drive' ? .35 : 0)); flame(0, 4, 32 * e, 62 * e * big, px); g.restore() }
+    if (e > .4) { const big = n == 'drive' || change || honk > 0 ? 1.5 : .75; g.save(); g.translate(px - 16 * e, top); g.rotate(-.25 - (n == 'drive' ? .35 : 0)); flame(0, 4, 32 * e, 62 * e * big, px); g.restore() }
   }
   box(-268, -84, 540, 26, 6, '#363b43')
   // the body, with a long window so that you see the trash
-  rr(-278, -300, 322, 222, 26); g.fillStyle = green; g.fill()
+  if (rear) tailgate(green, dark)
+  rr(-278, -300, rear ? 412 : 322, 222, 26); g.fillStyle = green; g.fill()
+  if (!rear) {
   poly([40, -250, 28, -296, 142, -296, 130, -250], dark); box(30, -256, 102, 178, 6, green)
   poly([50, -256, 40, -290, 130, -290, 120, -256], '#20262c')
+  }
   box(-250, -258, 376, 160, 12, '#20262c')
   const squeeze = blade * 9
   for (const q of load) trash(q.k, q.x - squeeze * clamp((q.x + 250) / 160), q.y, q.r, 1.2)
+  if (!rear) {
   for (const q of hopper) trash(q.k, q.x, q.y, q.r, 1.2)
   const bx = 132 - blade * 154
   if (blade > 0) line([bx, -178, 132, -178], 18, '#aab3ba')
-  box(bx - 9, -250, 15, 148, 4, '#ffc22e');
+  box(bx - 9, -250, 15, 148, 4, '#ffc22e')
+  }
   g.globalAlpha = .13; poly([-215, -258, -165, -258, -225, -98, -250, -98, -250, -165], '#fff'); poly([-135, -258, -112, -258, -172, -98, -195, -98], '#fff'); g.globalAlpha = 1
   rr(-250, -258, 376, 160, 12); g.lineWidth = 9; g.strokeStyle = dark; g.stroke()
-  box(44, -263, 78, 12, 0, '#20262c')          // the hopper stays open on top
-  for (const a of [-262, 30]) box(a, -292, 10, 208, 4, dark)
+  if (!rear) box(44, -263, 78, 12, 0, '#20262c') // the hopper stays open on top
+  for (const a of rear ? [-262, 122] : [-262, 30]) box(a, -292, 10, 208, 4, dark)
   // rear door and lamps
-  box(-290, -270, 20, 180, 8, dark); box(-292, -124, 14, 26, 4, lit ? '#ff7a6b' : '#c92f2a')
+  if (!rear) box(-290, -270, 20, 180, 8, dark)
+  box(rear ? -270 : -292, -124, 14, 26, 4, lit ? '#ff7a6b' : '#c92f2a')
   // cab
   g.beginPath(); g.moveTo(146, -72); g.lineTo(146, -262); g.quadraticCurveTo(146, -280, 164, -280); g.lineTo(246, -280); g.quadraticCurveTo(262, -280, 267, -264); g.lineTo(287, -168); g.lineTo(287, -72); g.closePath(); g.fillStyle = cab; g.fill()
   poly([146, -122, 287, -122, 287, -72, 146, -72], shade)
   g.beginPath(); g.moveTo(170, -256); g.lineTo(243, -256); g.lineTo(262, -170); g.lineTo(170, -170); g.closePath(); g.fillStyle = '#bfe8fa'; g.fill()
   g.save(); g.clip()                           // the driver, who waves when the horn goes
-  box(182, -190, 52, 40, 14, mix('#ff8c2e', '#222222', e)); disc(208, -208, 21, '#e8ae82'); box(186, -234, 44, 14, 7, mix('#3b78c9', '#e2331f', e)); box(214, -226, 28, 7, 3, mix('#2f62a8', '#b01f16', e))
-  if (e > .5) { box(206, -216, 26, 10, 4, '#15111a') } else { disc(216, -211, 3, '#33261c') }
-  g.beginPath(); g.arc(213, -202, 8, .2, 1.9); g.lineWidth = 3; g.strokeStyle = '#8a4b35'; g.stroke()
-  if (honk > 0) { const a = Math.sin(time * 16) * .4; line([190, -176, 178 + a * 14, -206], 11, mix('#ff8c2e', '#222222', e)); disc(178 + a * 16, -214, 9, '#e8ae82') }
+  driver(208, -208, e)
   g.restore()
   g.lineWidth = 6; g.strokeStyle = shade; g.beginPath(); g.moveTo(170, -256); g.lineTo(243, -256); g.lineTo(262, -170); g.lineTo(170, -170); g.closePath(); g.stroke()
   box(180, -152, 24, 7, 3, mix('#9aa4aa', '#ffc22e', e)); box(274, -232, 9, 46, 4, '#363b43')
@@ -468,9 +590,9 @@ function truck(e) {
   // wheels
   wheel(lerp(-190, -160, e), r, e); wheel(lerp(-86, -160, e), r, e); wheel(202, r, e)
 }
-function arm(p, m) {
-  const sx = 100, sy = -170 - m, x = p.x, y = p.y - m, L = 142
-  const dx = x - sx, dy = y - sy, d = clamp(Math.hypot(dx, dy), 1, L * 2 - 1), h = Math.sqrt(L * L - d * d / 4), k = h / Math.hypot(dx, dy)
+function arm(p, m, sx = 100, sy = -170 - m, L = 142, side = 1) {
+  const x = p.x, y = p.y - m
+  const dx = x - sx, dy = y - sy, d = clamp(Math.hypot(dx, dy), 1, L * 2 - 1), h = Math.sqrt(L * L - d * d / 4) * side, k = h / Math.hypot(dx, dy)
   const ex_ = sx + dx / 2 + dy * k, ey = sy + dy / 2 - dx * k
   line([sx, sy, ex_, ey], 30, '#d98f10'); line([sx, sy, ex_, ey], 20, '#ffc22e'); line([ex_, ey, x, y], 25, '#d98f10'); line([ex_, ey, x, y], 16, '#ffc22e')
   for (const [a, b, r] of [[sx, sy, 20], [ex_, ey, 16]]) { disc(a, b, r, '#363b43'); disc(a, b, r * .45, '#aab3ba') }
@@ -482,31 +604,171 @@ function claw(p, m) {
   for (const s of [-1, 1]) line([s * (42 + o), -26, s * (49 + o), 0, s * (42 + o), 28], 13, '#ffc22e')
   g.restore()
 }
+function driver(x, y, e) {                    // he waves when the horn goes
+  g.save(); g.translate(x - 208, y + 208)
+  box(182, -190, 52, 40, 14, mix('#ff8c2e', '#222222', e)); disc(208, -208, 21, '#e8ae82'); box(186, -234, 44, 14, 7, mix('#3b78c9', '#e2331f', e)); box(214, -226, 28, 7, 3, mix('#2f62a8', '#b01f16', e))
+  if (e > .5) box(206, -216, 26, 10, 4, '#15111a'); else disc(216, -211, 3, '#33261c')
+  g.beginPath(); g.arc(213, -202, 8, .2, 1.9); g.lineWidth = 3; g.strokeStyle = '#8a4b35'; g.stroke()
+  if (honk > 0) { const a = Math.sin(time * 16) * .4; line([190, -176, 178 + a * 14, -206], 11, mix('#ff8c2e', '#222222', e)); disc(178 + a * 16, -214, 9, '#e8ae82') }
+  g.restore()
+}
+function tailgate(c, dark) {                  // the rear loader's open bowl, with the big scoop that sweeps it
+  poly([-245, -292, -316, -284, -340, -240, -372, -118, -350, -90, -245, -90], '#20262c')
+  for (const q of hopper) trash(q.k, q.x, q.y, q.r, 1.2)
+  const a = lerp(2.5, 1.05, blade), x = -300 + Math.cos(a) * 116, y = -258 + Math.sin(a) * 122
+  line([-300, -262, x, y], 20, '#d98f10'); line([-300, -262, x, y], 11, '#ffc22e'); line([x - 22 * Math.sin(a), y + 8, x + 16, y + 14], 14, '#ffc22e')
+  line([-245, -290, -314, -282, -336, -246], 20, c); line([-372, -116, -350, -86, -245, -84], 20, c); line([-336, -246, -362, -140], 6, dark)
+  disc(-300, -262, 11, '#363b43'); box(-404, -56, 66, 11, 4, '#363b43'); line([-345, -80, -372, -52], 8, '#363b43')
+}
+function tipper(p) {
+  g.save(); g.translate(HINGE[0], HINGE[1]); g.rotate(p.plate)
+  line([0, 0, -20, 16], 18, '#d98f10'); line([-22, 8, -22, 92], 13, '#ffc22e'); line([-22, 30, -48, 30], 11, '#ffc22e'); disc(0, 0, 12, '#363b43'); g.restore()
+}
+function helper(e, ground) {                  // the man on the step: he hops off, cheers, and hops back on
+  const n = PHASES[phase][0], t = clamp(pt / PHASES[phase][1])
+  let k = change || n == 'drive' ? 0 : n == 'reach' ? ease(t) : n == 'crush' ? 1 - ease(t * 1.6) : 1
+  const walk = k > 0 && k < 1, x = lerp(-388, -510, k), y = lerp(-56, ground, k) - Math.sin(k * Math.PI) * 34, s = walk ? Math.sin(time * 15) * 13 : 0
+  const cheer = n == 'dump' && k == 1 || honk > 0, vest = mix('#ff8c2e', '#e2331f', e), w = Math.sin(time * 14) * 7
+  g.save(); g.translate(x, y - (cheer ? Math.abs(Math.sin(time * 8)) * 12 : 0))
+  line([-6, -46, -9 - s, -4], 13, '#34507a'); line([6, -46, 9 + s, -4], 13, '#34507a'); box(-18 - s, -9, 20, 10, 5, '#5b3a24'); box(2 + s, -9, 20, 10, 5, '#5b3a24')
+  box(-19, -98, 38, 56, 13, vest); box(-19, -78, 38, 8, 0, '#fff27a'); box(-19, -62, 38, 6, 0, '#fff27a')
+  if (cheer) for (const q of [-1, 1]) { line([q * 17, -90, q * 30 + w, -124], 11, vest); disc(q * 31 + w, -131, 8, '#b97a52') }
+  else { line([16, -88, k ? 24 : 34, k ? -58 : -96], 11, vest); disc(k ? 25 : 38, k ? -51 : -99, 8, '#b97a52'); line([-16, -88, -24, -60], 11, vest); disc(-25, -53, 8, '#b97a52') }
+  disc(0, -117, 20, '#b97a52'); g.beginPath(); g.arc(0, -121, 21, Math.PI, 0); g.fillStyle = mix('#ffd23c', '#15111a', e); g.fill(); box(-2, -124, 30, 6, 3, mix('#ffd23c', '#15111a', e))
+  if (e > .5) box(0, -118, 20, 8, 3, '#15111a'); else disc(10, -114, 3, '#2a1a12')
+  g.beginPath(); g.arc(8, -108, 7, .2, 2); g.lineWidth = 3; g.strokeStyle = '#6b3a24'; g.stroke()
+  g.restore()
+}
+function dumpster(x, y, r, c, lid, s, e = 1) {
+  g.save(); g.translate(x, y); g.rotate(r); g.scale(s, s)
+  disc(-48, 56, 9, '#2b2f36'); disc(48, 56, 9, '#2b2f36')
+  g.save(); g.translate(66, -58); g.rotate(lid * 1.8); box(-142, -9, 146, 13, 6, '#363b43'); g.restore()
+  poly([-72, -56, 72, -56, 62, 52, -62, 52], c); box(-76, -60, 152, 14, 5, mix(c, '#ffffff', .22))
+  for (const a of [-44, 0, 44]) box(a - 4, -40, 8, 86, 3, mix(c, '#000000', .16)); box(-70, -10, 140, 24, 5, mix(c, '#000000', .3)); g.restore()
+}
+function forks(p, m) {
+  const [dx, dy] = spin(-95, 0, p.rot), hx = p.x + dx, hy = p.y + dy
+  arm({ x: hx, y: hy }, m, 40, -190 - m, 262)
+  g.save(); g.translate(p.x, p.y - m); g.rotate(p.rot); line([-95, -26, -95, 16], 17, '#d98f10'); line([-95, 2, 26, 2], 13, '#ffc22e'); disc(-95, 0, 12, '#363b43'); g.restore()
+}
+function heap(x, y, w, h, e, seed = 0) {      // earth; in extreme it glows
+  if (h < 3) return
+  g.beginPath(); g.moveTo(x - w, y); for (let i = 1; i < 12; i++) { const k = i / 12; g.lineTo(x - w + 2 * w * k, y - h * Math.pow(Math.sin(k * Math.PI), .75) * (.9 + .14 * hash(i + seed))) }
+  g.lineTo(x + w, y); g.closePath(); g.fillStyle = mix('#7a4e2c', '#2c1a1e', e); g.fill()
+  for (let i = 0; i < 9; i++) { const k = hash(i + seed + 20) * 1.3 - .65; disc(x + w * k, y - h * (.12 + .6 * hash(i + 40) * (1 - Math.abs(k))), 5 + hash(i + 60) * 6, i % 3 ? mix('#9c6a3f', '#ff7a1f', e) : mix('#b9b2a6', '#ffd23c', e)) }
+}
+function paint(x0, x1, y, h, e) {             // flames along a side, from front to back
+  if (e <= 0) return
+  g.globalAlpha = e
+  for (const [k, c] of [[1, '#ff4a1c'], [.62, '#ffb52e'], [.3, '#fff07a']]) {
+    const n = Math.max(2, Math.round((x1 - x0) / 60)), w = (x1 - x0) / n
+    g.beginPath(); g.moveTo(x1, y); g.lineTo(x1, y - h * .4 * k)
+    for (let i = 0; i < n; i++) { const x = x1 - i * w; g.quadraticCurveTo(x - w * .2, y - h * .5 * k, x - w * .9 * k, y - h * k); g.quadraticCurveTo(x - w * .5, y - h * .25 * k, x - w, y - h * .16 * k) }
+    g.lineTo(x0, y); g.closePath(); g.fillStyle = c; g.fill()
+  }
+  g.globalAlpha = 1
+}
+function dumpTruck(e) {
+  const m = 40 * e, r = 45 + 33 * e, red = mix('#e2483d', '#5a1fa0', e), dark = mix('#b5322a', '#36106a', e), cab = mix('#4aa3df', '#7b2fd0', e)
+  g.save(); g.translate(0, -m); box(-200, -92, 392, 22, 5, '#363b43')
+  g.save(); g.translate(-178, -92); g.rotate(-tilt); g.translate(178, 92)
+  heap(-65, -200, 122, 78 * bed, e, 5)
+  poly([-212, -216, 78, -216, 60, -96, -184, -96], red); box(-216, -222, 298, 15, 5, dark); for (const a of [-150, -90, -30, 30]) box(a - 5, -210, 10, 112, 3, dark); paint(-186, 62, -96, 56, e)
+  g.restore()
+  if (tilt > .02) line([20, -86, -178 + spin(190, -6, -tilt)[0], -92 + spin(190, -6, -tilt)[1]], 13, '#aab3ba')
+  rr(88, -246, 104, 170, 16); g.fillStyle = cab; g.fill(); box(108, -230, 70, 66, 8, '#bfe8fa'); g.save(); rr(108, -230, 70, 66, 8); g.clip(); driver(140, -186, e); g.restore()
+  disc(186, -110, 11, '#ffe071'); box(180, -92, 24, 22, 5, mix('#4a5159', '#d9dfe6', e)); g.restore()
+  wheel(lerp(-150, -112, e), r, e); wheel(lerp(-54, -112, e), r, e); wheel(134, r, e)
+}
+function backhoe(e, legs) {
+  const m = 40 * e, y = mix('#ffc22e', '#2a1a2e', e), dark = mix('#d98f10', '#15111a', e), lit = honk > 0 && Math.sin(honk * 32) > -.2
+  g.save(); g.translate(0, -m)
+  if (legs > 0) { line([-104, -92, -150, lerp(-70, m - 6, legs)], 14, dark); box(-172, lerp(-72, m - 8, legs), 44, 11, 4, '#363b43') }
+  line([98, -160, 98, -212 - 34 * e], 13 + 8 * e, mix('#8b949b', '#d9dfe6', e)); if (e > .4) flame(98, -242 * e, 30 * e, 58 * e * (honk > 0 || PHASES[phase][0] == 'drive' ? 1.5 : .8), 3)
+  box(-120, -96, 280, 30, 6, '#363b43'); box(-138, -150, 34, 66, 6, dark)
+  rr(36, -170, 130, 88, 18); g.fillStyle = y; g.fill(); for (const a of [0, 1, 2]) box(128, -152 + a * 16, 28, 7, 3, dark)
+  box(-98, -164, 146, 82, 10, y); poly([-88, -268, 34, -268, 46, -158, -88, -158], '#bfe8fa')
+  g.save(); g.beginPath(); g.rect(-88, -268, 134, 110); g.clip(); driver(-18, -196, e); g.restore()
+  line([-86, -266, -86, -160], 9, dark); line([33, -266, 45, -160], 9, dark); box(-100, -282, 148, 18, 8, y)
+  const f = lit || Math.sin(time * 5) > .3; box(-40, -299, 28, 18, 7, f ? '#ffd23c' : '#ffa51f'); if (f) { g.globalAlpha = .3; disc(-26, -290, lit ? 40 : 25, '#ffe071'); g.globalAlpha = 1 }
+  paint(-94, 162, -84, 62, e)
+  disc(160, -128, 11, lit ? '#fffbd0' : '#ffe071'); if (lit) { g.globalAlpha = .38; poly([166, -136, 390, -200, 390, -50, 166, -120], '#fff6a8'); g.globalAlpha = 1 }
+  line([40, -122, 158, -112, 212, -62], 19, dark); line([40, -122, 158, -112, 212, -62], 10, y)
+  g.beginPath(); g.moveTo(206, -104); g.quadraticCurveTo(190, -34, 226, -24); g.lineTo(272, -22); g.lineTo(262, -34); g.quadraticCurveTo(232, -50, 236, -104); g.closePath(); g.fillStyle = mix('#8b949b', '#e2331f', e); g.fill()
+  for (let i = 0; i < 2 && e > 0; i++) poly([262, -34 + i * 11, 262 + 24 * e, -30 + i * 11, 262, -24 + i * 11], '#fff')
+  g.restore()
+  wheel(-48, 62 + 24 * e, e); wheel(128, 42 + 36 * e, e)
+}
+function bucket(p, m, e) {
+  g.save(); g.translate(p.x, p.y - m); g.rotate(p.rot)
+  if (p.full) { g.save(); g.translate(0, 16); heap(2, 2, 40, 34, e, 9); g.restore() }
+  g.beginPath(); g.moveTo(-42, 12); g.lineTo(44, 12); g.quadraticCurveTo(40, 66, -4, 66); g.quadraticCurveTo(-38, 62, -42, 12); g.closePath(); g.fillStyle = mix('#59626b', '#e2331f', e); g.fill()
+  for (const a of [28, 38, 48]) poly([a, 14, a + 9, 14, a + 9, -4], '#e8ecef'); line([-14, 12, 0, -4, 14, 12], 11, '#363b43'); disc(0, 0, 10, '#aab3ba'); g.restore()
+}
+function icon(k) {                            // the picture on a button is the truck itself, drawn once
+  const key = k + extreme
+  if (!icons.has(key)) {
+    const c = document.createElement('canvas'), keep = [g, type, PHASES, phase, pt, load, honk, off, change, blade], e = extreme ? 1 : 0
+    c.width = c.height = Math.ceil(112 * S); g = c.getContext('2d')
+    type = k; PHASES = RIGS[k].work; phase = PHASES.length - 1; pt = 0; load = loads[k].slice(0, 22); honk = 0; change = null; blade = 0
+    const z = k == 'hoe' ? .19 : k == 'side' ? .165 : .145; g.scale(S, S); g.translate(56 + (k == 'hoe' ? 6 : k == 'front' ? -5 : k == 'rear' ? 6 : 0), k == 'hoe' ? 88 : 84); g.scale(z, z)
+    vehicle(e, 0); [g, type, PHASES, phase, pt, load, honk, off, change, blade] = keep
+    icons.set(key, c)
+  }
+  return icons.get(key)
+}
+function vehicle(e, held) {                   // all of the truck on its own ground, with what it holds
+  const p = hand(), m = type == 'hoe' ? 40 * e : lift()
+  if (type == 'hoe') { backhoe(e, change || PHASES[phase][0] == 'drive' ? 0 : ease(phase ? 1 : pt * 2)); arm(p, m, -122, -128 - m, 186, -1); bucket(p, m, e); return p }
+  truck(e)
+  if (type == 'side') { arm(p, m); claw(p, m) }
+  if (type == 'front') { if (held) dumpster(p.x, p.y - m, p.rot, held.color, clamp(-p.rot / 1.7), pop); forks(p, m) }
+  if (type == 'rear') { g.save(); g.translate(0, -m); if (held) drawBin(p.x, p.y, p.rot + Math.sin(time * 26) * held.wob * .1, held.color, 1.05 * pop, 2.2 * clamp((p.rot - .6) / 1.2)); tipper(p); g.restore() }
+  return p
+}
 function draw() {
   const e = ease(ex)
-  CX = W * .47; camX = truckX
+  CX = W * cx; camX = truckX
   g.setTransform(S, 0, 0, S, 0, 0)
   const k = shake * shake * 9; g.translate(Math.sin(time * 71) * k, Math.cos(time * 59) * k)
   background(e)
-  const p = hand(), m = lift(), idle = Math.sin(time * 34) * (speed > 5 ? 1.6 : .8), y = ROAD + 14 - jump.h
-  g.globalAlpha = .25 * (1 - jump.h / 400); oval(CX, ROAD + 16, 300 - jump.h * .4, 15, '#000'); g.globalAlpha = 1
-  // bins that wait on the kerb; the one in the claw moves with it
+  const n = PHASES[phase][0], p = hand(), hoe = type == 'hoe', m = hoe ? 40 * e : lift(), idle = Math.sin(time * 34) * (Math.abs(speed) > 5 ? 1.6 : .8), X = CX + off, y = ROAD + 14 - jump.h
+  const wob = q => Math.sin(time * 26) * q.wob * .22, shadow = (x, w, h) => { g.globalAlpha = .25 * (1 - h / 400); oval(x, ROAD + 16, w - h * .4, 15, '#000'); g.globalAlpha = 1 }
+  // what waits on the kerb; the one in the claw moves with it
   let held
   for (const q of bins.values()) {
-    const mine = q.i == stop && p.holds
-    if (mine) { held = q; q.sx = CX + p.x; q.sy = ROAD + p.y - m } else { q.sx = q.x - camX + CX; q.sy = ROAD + 15 }
+    if (q.i == stop && p.holds) { held = q; q.sx = X + p.x; q.sy = ROAD + p.y - m }
+    else { q.sx = q.x - camX + CX; q.sy = ROAD + { side: 15, front: -36, rear: -31, hoe: -10 }[type] }
   }
-  g.save(); g.translate(CX, y + idle); g.translate(0, -170); g.rotate(jump.rot); g.translate(0, 170); truck(e)
-  if (jump.h > 0 || PHASES[phase][0] == 'drive') { arm(p, m); claw(p, m) }
-  g.restore()
-  const wob = q => Math.sin(time * 26) * q.wob * .22
-  for (const q of bins.values()) if (q != held) drawBin(q.sx, q.sy, wob(q), q.color, 1.05, q.lid)
-  if (jump.h <= 0 && PHASES[phase][0] != 'drive') {
-    g.save(); g.translate(CX, ROAD); arm(p, m); g.restore()
-    if (held) drawBin(held.sx, held.sy, p.rot + wob(held), held.color, 1.05, Math.max(held.lid, clamp(-p.rot / 1.6)))
-    g.save(); g.translate(CX, ROAD); claw(p, m); g.restore()
+  if (type == 'front' || type == 'rear') for (const q of bins.values()) if (q != held) { if (type == 'front') dumpster(q.sx, q.sy, wob(q) * .4, q.color, q.lid * .5, pop); else drawBin(q.sx, q.sy, wob(q), q.color, 1.05 * pop, q.lid) }
+  const body = (x, h, rot, f) => { g.save(); g.translate(x, ROAD + 14 - h + idle - 170); g.rotate(rot); g.translate(0, 170); f(); g.restore() }
+  if (hoe) {
+    shadow(X + MATE, 215, mate.h); shadow(X + 20, 200, jump.h)
+    if (spoil > 0) heap(X + (change ? -off : 0) - 545, ROAD + 24, 90 * pop, 84 * spoil * pop, e, 3)
+    body(X + MATE, mate.h + 22, mate.rot, () => dumpTruck(e))
+    for (const q of hopper) trash('dirt', X + q.x, ROAD + 14 + q.y - m, q.r, 1.3)
+    const heaps = front => { for (const q of bins.values()) heap(q.sx + wob(q) * 40, ROAD + 36, 112 * pop * (.6 + .4 * q.amt), 118 * q.amt * pop, e, q.i * 3 + 30) }
+    if (n == 'drive' || change) { heaps(); body(X, jump.h, jump.rot, () => vehicle(e)) }
+    else { body(X, jump.h, jump.rot, () => vehicle(e)); heaps() }
+  } else {
+    shadow(X, 300, jump.h)
+    const onKerb = type == 'side' && jump.h <= 0 && n != 'drive' && !change
+    body(X, jump.h, jump.rot, () => { if (type != 'side') vehicle(e, held); else { truck(e); if (!onKerb) { arm(p, m); claw(p, m) } } if (type == 'rear') helper(e, 6) })
+    if (type == 'side') {
+      for (const q of bins.values()) if (q != held) drawBin(q.sx, q.sy, wob(q), q.color, 1.05 * pop, q.lid)
+      if (onKerb) { g.save(); g.translate(X, ROAD); arm(p, m); g.restore() }
+      if (held) drawBin(held.sx, held.sy, p.rot + wob(held), held.color, 1.05 * pop, Math.max(held.lid, clamp(-p.rot / 1.6)))
+      if (onKerb) { g.save(); g.translate(X, ROAD); claw(p, m); g.restore() }
+    }
   }
   drawBits(false)
+  // a button for each truck
+  const now = change ? change.next || change.to : type
+  for (const c of choices()) {
+    const mine = c.k == now, z = mine ? 1.06 + Math.sin(time * 4) * .02 : .92
+    g.save(); g.translate(c.x, c.y); g.scale(z, z); g.globalAlpha = .25; disc(0, 7, 57, '#000'); g.globalAlpha = 1
+    disc(0, 0, 56, mine ? '#ffd23c' : '#fff'); disc(0, 0, 48, mix('#a6e0fa', '#c2452f', e)); g.drawImage(icon(c.k), -56, -56, 112, 112); g.restore()
+  }
   // the one button: a flame; in extreme a sun, to go back
   const b = button(), z = 1 + Math.sin(time * 3) * .035 - btn * .13
   g.save(); g.translate(b.x, b.y); g.scale(z, z)
@@ -529,7 +791,7 @@ function frame(now) {
   if (real < .2) { seen++; slow += real > .024 ? 1 : 0; if (seen == 90) { if (slow > 45 && quality > .5) { quality *= .8; resize() } seen = slow = 0 } }
   requestAnimationFrame(frame)
 }
-begin('reach'); requestAnimationFrame(t => { last = t; frame(t) })
+resize(); begin(PHASES[0][0]); requestAnimationFrame(t => { last = t; frame(t) })
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {})
 </script>
 </body>
