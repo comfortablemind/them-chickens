@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fishing for Compliments</title>
+<meta name="description" content="A small fishing game by Chicken Studios. Every fish you catch has something nice to say.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Compliments">
+<meta name="theme-color" content="#12323b">
+<link rel="canonical" href="https://chickenstudios.com/fishing/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Chicken Studios">
+<meta property="og:title" content="Fishing for Compliments">
+<meta property="og:description" content="Sell the fish. Keep the compliment. A small fishing game where every fish has something nice to say.">
+<meta property="og:url" content="https://chickenstudios.com/fishing/">
+<meta property="og:image" content="https://chickenstudios.com/fishing/share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A white hen fishing from a dock. A bluegill under water says: You have great timing!">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+:root{
+  --ink:#12323b; --deep:#0c2530; --shell:#fffaf0; --paper:#f6ecd2; --yolk:#ffc02e; --comb:#e5432d; --pond:#2b8f8a; --mist:#cfe4e1;
+  --slab:"Cooper Black","Rockwell Extra Bold",Rockwell,"American Typewriter","Roboto Slab","Noto Serif",Georgia,serif;
+  --read:"Iowan Old Style","Palatino Linotype",Palatino,Charter,"Noto Serif",Georgia,serif;
+  --plain:"Trebuchet MS","Avenir Next",Roboto,"Segoe UI",sans-serif;
+  --st:env(safe-area-inset-top,0px); --sb:env(safe-area-inset-bottom,0px); --sl:env(safe-area-inset-left,0px); --sr:env(safe-area-inset-right,0px);
+  --rail:0px; --side:0px
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);overscroll-behavior:none}
+body{color:var(--ink);font:16px/1.4 var(--plain);-webkit-text-size-adjust:100%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+h1,h2,h3,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
+button,input{font:inherit;color:inherit;margin:0}
+button{border:0;background:none;padding:0;cursor:pointer}
+button[aria-disabled=true]{cursor:default}
+:focus{outline:none}
+:focus-visible{outline:3px solid var(--comb);outline-offset:3px}
+.off{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#scene{position:fixed;left:0;top:0;width:calc(100% - var(--side) - var(--rail));height:100%;display:block;touch-action:none;cursor:pointer}
+#scene:focus-visible{outline:3px dashed var(--yolk);outline-offset:-7px}
+
+/* ---- above the water: the cash, the place, and what to do next */
+#hud,#cue{position:fixed;left:0;right:calc(var(--side) + var(--rail));pointer-events:none}
+#hud{top:0;padding:calc(var(--st) + 10px) 12px 0 calc(var(--sl) + 16px);display:flex;justify-content:space-between;align-items:flex-start}
+#purse{color:var(--shell);line-height:1;text-shadow:-2px -2px 0 var(--ink),0 -2px 0 var(--ink),2px -2px 0 var(--ink),2px 0 0 var(--ink),2px 2px 0 var(--ink),0 2px 0 var(--ink),-2px 2px 0 var(--ink),-2px 0 0 var(--ink),0 4px 0 var(--ink)}
+#cash{font:700 32px/1 var(--slab);font-variant-numeric:lining-nums;letter-spacing:-.01em}
+#place{font:700 14px/1.2 var(--plain);margin-top:5px;letter-spacing:.01em}
+#sound{pointer-events:auto;width:46px;height:46px;border-radius:50% 46% 52% 48%;background:var(--shell);border:3px solid var(--ink);display:grid;place-items:center}
+#sound svg{width:24px;height:24px}#sound .no{display:none}#sound.mute .yes{display:none}#sound.mute .no{display:block}
+#cue{top:calc(var(--st) + 72px);display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 16px}
+#hint{max-width:340px;background:var(--shell);border:3px solid var(--ink);border-radius:22px 26px 20px 28px/24px 20px 28px 22px;padding:8px 18px 9px;font:700 17px/1.3 var(--plain);text-align:center;text-wrap:balance}
+#hint.loud{background:var(--yolk);font-size:20px}
+#hint.in{animation:pop .28s cubic-bezier(.3,1.7,.5,1)}
+#line{width:min(300px,78%);color:var(--shell)}
+#line .track{height:20px;border:3px solid var(--ink);border-radius:12px;background:var(--ink);overflow:hidden}
+#pull{height:100%;border-radius:0 8px 8px 0;background:#8fd0a0;transform:translateX(-100%)}
+#line.warm #pull{background:var(--yolk)}#line.hot #pull{background:var(--comb)}
+#line.hot .track{animation:shake .12s linear infinite}
+/* a run looks like nothing else: stripes in the whole bar, and the pull on top of them */
+#line.run .track{border-color:var(--comb);background:repeating-linear-gradient(115deg,var(--comb) 0 11px,#fff 11px 22px) 0 0/48.55px 100%;outline:3px solid #fff;animation:run .4s linear infinite}
+#line.run #pull{background:rgba(18,50,59,.82)}
+#line .ends{display:flex;justify-content:space-between;font:700 13px/1 var(--plain);padding:5px 4px 0;text-shadow:0 0 3px var(--ink),0 0 3px var(--ink),0 1px 2px var(--ink),0 0 5px var(--ink)}
+
+/* ---- the four ways out of the water */
+#nav{position:fixed;left:0;right:0;bottom:0;padding:12px max(8px,var(--sr)) var(--sb) max(8px,var(--sl));display:grid;grid-template-columns:repeat(4,1fr);background:radial-gradient(circle at 50% 15px,var(--ink) 14px,transparent 15px) 0 0/26px 14px repeat-x,linear-gradient(var(--ink),var(--ink)) 0 13px/100% 100% no-repeat}
+#nav button{position:relative;height:56px;color:var(--mist);font:700 13px/1 var(--plain);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;border-radius:14px}
+#nav svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#nav .on{color:var(--yolk)}#nav :focus-visible{outline-color:var(--yolk);outline-offset:-3px}
+#nav .news::after{content:"";position:absolute;top:4px;left:calc(50% + 11px);width:13px;height:13px;border-radius:50%;background:linear-gradient(var(--comb) 50%,#fff 50%);border:2px solid var(--ink);animation:bob 1.6s ease-in-out infinite}
+
+/* ---- the tackle box: gear, places, fish, kept. The cash stays bright above it: it is being spent */
+.shopping #hud{z-index:1}.shopping #sound{visibility:hidden}
+#shade{position:fixed;inset:0;background:rgba(8,28,36,.55)}
+#panel{position:fixed;left:0;right:0;bottom:0;height:min(82%,660px);background:var(--ink);color:var(--shell);border-radius:26px 32px 0 0;display:flex;flex-direction:column;animation:rise .26s cubic-bezier(.2,.9,.3,1)}
+#panel header{position:relative;padding:20px 72px 12px 22px}
+#head{font:700 30px/1.05 var(--slab)}#sub{color:var(--mist);margin-top:4px;font-size:15px}#sub:empty{display:none}
+#close{position:absolute;right:14px;top:14px;width:46px;height:46px;border-radius:48% 52% 50% 46%;background:var(--deep);display:grid;place-items:center}
+#close svg{width:20px;height:20px;stroke:var(--shell);stroke-width:3.4;stroke-linecap:round}
+#panel :focus-visible{outline-color:var(--yolk)}
+#inside{scrollbar-width:thin;scrollbar-color:#41707a transparent;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px 18px calc(var(--sb) + 24px);touch-action:pan-y}
+#inside h3{font:700 19px/1.15 var(--slab)}
+.lead{color:var(--mist);margin-bottom:14px}.small{color:var(--mist);font-size:14px;margin-top:22px}
+.pay{flex:none;min-width:88px;min-height:48px;padding:6px 14px;border-radius:15px 18px 14px 19px;background:var(--yolk);color:var(--ink);font:700 18px/1.1 var(--slab);box-shadow:0 4px 0 #b97a00}
+.pay b{font-weight:inherit}
+.pay:active{transform:translateY(3px);box-shadow:0 1px 0 #b97a00}
+.pay[aria-disabled=true]{background:linear-gradient(90deg,#f0d58c var(--near),#ddd3ba var(--near));color:#5b5a4c;box-shadow:none;transform:none}
+.done{flex:none;max-width:104px;text-align:center;font:700 14px/1.2 var(--plain)}
+/* gear hangs from price tags */
+.tags{display:grid;gap:14px}
+.tag{position:relative;display:flex;align-items:center;gap:12px;padding:13px 16px 13px 46px;color:var(--ink);background:radial-gradient(circle at 24px 50%,var(--ink) 7px,var(--comb) 7.5px 11px,transparent 11.5px),var(--paper);clip-path:polygon(20px 0,100% 0,100% 100%,20px 100%,0 calc(100% - 24px),0 24px)}
+.tag:nth-child(odd){transform:rotate(-.5deg)}.tag:nth-child(even){transform:rotate(.45deg)}
+.about{flex:1;min-width:0}.now{font:italic 16px/1.25 var(--read);margin-top:1px}.what{font-size:14px;line-height:1.3;margin-top:4px;color:#33525a}
+.pips{display:flex;gap:3px;margin-top:8px}.pips i{flex:1;max-width:11px;height:6px;border-radius:3px;background:#d8caa4}.pips .on{background:var(--comb)}
+/* places are boards on a signpost */
+.signs{position:relative;display:grid;gap:12px;padding-bottom:20px}
+.signs::before{content:"";position:absolute;left:30px;top:8px;bottom:-30px;width:16px;background:#7b5232;border-radius:4px}
+.sign{position:relative;display:flex;align-items:center;gap:10px;min-height:76px;padding:10px 38px 10px 18px;color:#fff;clip-path:polygon(0 4%,calc(100% - 26px) 0,100% 50%,calc(100% - 26px) 100%,0 96%)}
+.sign .what{color:inherit}.sign:nth-child(odd){transform:rotate(-.8deg)}.sign:nth-child(even){transform:rotate(.6deg)}
+.sign.pond{background:#2f7d57}.sign.river{background:#246f9c}.sign.lake{background:#566c78}.sign.sea{background:#1d4f94}.sign.deep{background:#43307a}
+/* the fish book is a stamp album */
+.shore{margin:20px 0 10px}
+.stamps{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:12px}
+.stamp{--r:5px;background:var(--shell);color:var(--ink);padding:12px 9px 11px;display:flex;flex-direction:column;align-items:center;text-align:center;font-size:13px;line-height:1.3;-webkit-mask:radial-gradient(circle,transparent 3.4px,#000 3.9px) -6px -6px/12px 12px,linear-gradient(#000,#000) center/calc(100% - 12px) calc(100% - 12px) no-repeat;mask:radial-gradient(circle,transparent 3.4px,#000 3.9px) -6px -6px/12px 12px,linear-gradient(#000,#000) center/calc(100% - 12px) calc(100% - 12px) no-repeat}
+.stamp canvas{width:100%;height:62px;margin-bottom:6px;background:#bfe0da}.stamp b{font:700 14px/1.15 var(--slab);margin-bottom:2px}
+.stamp.not{background:#24505a;color:var(--mist)}.stamp.not canvas{background:#1a424c}
+/* kept compliments, in the voice they came in */
+.called{display:flex;align-items:center;gap:10px;margin-bottom:16px;font-weight:700}
+.called input,#name{flex:1;min-width:0;height:48px;padding:0 14px;border:3px solid var(--ink);border-radius:14px 18px 15px 17px;background:var(--shell);color:var(--ink);font:italic 19px/1 var(--read);-webkit-user-select:text;user-select:text}
+::placeholder{color:#6b7f80;opacity:1}
+.notes li{padding:16px 0 15px;border-top:2px dotted #41707a;font:17px/1.5 var(--read);-webkit-user-select:text;user-select:text}
+.notes p+p{margin-top:.7em}.notes p{white-space:pre-line}.notes .n1{font-size:24px;line-height:1.2}.notes .n2{font-size:20px;line-height:1.35}
+.notes cite{display:block;margin-top:7px;font:normal 14px/1.3 var(--plain);color:var(--yolk)}
+
+/* ---- the card. The fish talks, everything else keeps quiet */
+#card{position:fixed;left:0;top:0;bottom:0;right:calc(var(--side) + var(--rail));display:flex;flex-direction:column;align-items:center;justify-content:center;padding:calc(var(--st) + 14px) calc(var(--sr) + 18px) calc(var(--sb) + 14px) calc(var(--sl) + 18px);background:radial-gradient(120% 80% at 50% 30%,rgba(43,143,138,.93),rgba(12,46,56,.97) 75%);color:var(--shell);animation:fade .2s}
+#card:focus-visible{outline:none}
+.carded #hud{visibility:hidden}
+#fishy{position:relative;width:100%;max-width:560px;flex:0 1000 190px;min-height:104px;display:flex;flex-direction:column}
+#face{flex:1;min-height:0;width:100%;animation:arrive .5s cubic-bezier(.2,1.3,.4,1)}
+/* the big ones come alone first, as large as the screen allows, and then make room for what they have to say */
+.t5 #face,.t6 #face{animation:grand 1.5s cubic-bezier(.3,1.1,.4,1)}
+.t5 #bubble,.t6 #bubble{animation-delay:1.15s}.t5 #under,.t6 #under{animation:fade .4s 1.15s backwards}
+#mark{flex:none;width:60px;height:60px;margin:-9px -4px -9px 12px;display:grid;place-items:center;transform:rotate(12deg);color:var(--ink);background:var(--yolk);font:700 12px/1 var(--slab);clip-path:polygon(50% 0,60% 14%,75% 7%,79% 23%,95% 25%,89% 41%,100% 54%,86% 62%,88% 79%,71% 79%,64% 95%,50% 86%,36% 95%,29% 79%,12% 79%,14% 62%,0 54%,11% 41%,5% 25%,21% 23%,25% 7%,40% 14%);animation:stamp .35s .45s backwards cubic-bezier(.2,1.6,.4,1)}
+#bubble{position:relative;z-index:1;flex:0 1 auto;min-height:0;display:flex;max-width:min(100%,600px);margin-top:24px;color:var(--ink);background:var(--shell);border:4px solid var(--ink);border-radius:44px 52px 40px 56px/48px 40px 54px 42px;animation:pop .4s .12s backwards cubic-bezier(.25,1.5,.45,1)}
+#tail{position:absolute;left:44px;top:-33px;width:46px;height:38px;overflow:visible;z-index:1;pointer-events:none}
+#words{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#cfc3a3 transparent;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:22px 28px 24px;font-family:var(--read);touch-action:pan-y;-webkit-user-select:text;user-select:text;font-kerning:normal}
+#words{--a:0px;--b:0px}#words.less{--a:34px}#words.more{--b:54px}
+#words.more,#words.less{-webkit-mask-image:linear-gradient(transparent,#000 var(--a),#000 calc(100% - var(--b)),transparent);mask-image:linear-gradient(transparent,#000 var(--a),#000 calc(100% - var(--b)),transparent)}
+@media (pointer:coarse){#words{scrollbar-width:none}#words::-webkit-scrollbar{display:none}}
+#words p{white-space:pre-line}#words p+p{margin-top:.85em}
+#words span{animation:word .45s backwards ease-out}
+.t1 #words{font:700 clamp(38px,11.5vw,60px)/1.04 var(--slab);letter-spacing:-.015em;text-align:center;text-wrap:balance;padding:26px 32px 30px}
+.t2 #words{font-size:clamp(26px,7.4vw,36px);line-height:1.24;text-wrap:balance;padding:26px 30px 30px}
+.t3 #words{font-size:clamp(22px,5.9vw,27px);line-height:1.36;text-wrap:pretty}
+.t4 #words{font-size:clamp(18px,4.8vw,22px);line-height:1.46;text-wrap:pretty}
+.t5 #words{font-size:clamp(18px,4.7vw,20px);line-height:1.56;text-wrap:pretty}
+.t6 #words{font-size:clamp(18px,4.7vw,20px);line-height:1.6;text-wrap:pretty}
+.t4 #bubble,.t5 #bubble,.t6 #bubble{border-radius:32px 38px 30px 40px/34px 30px 38px 32px}
+.t5 #fishy{min-height:196px}.t6 #fishy{min-height:226px}.t6 #bubble{background:var(--paper)}.t6 #tail path{fill:var(--paper)}
+#words .signed{font-style:italic}
+#under{position:relative;z-index:1;flex:none;width:100%;max-width:440px;margin-top:16px;text-align:center}
+#name-plate{display:flex;align-items:center;justify-content:center}
+#who{font:700 25px/1.1 var(--slab)}#lb{font:700 16px/1.3 var(--plain);color:var(--mist);margin-top:3px}
+#sell{display:block;width:100%;min-height:60px;margin-top:12px;border-radius:22px 26px 21px 28px;background:var(--yolk);color:var(--ink);font:700 24px/1.1 var(--slab);box-shadow:0 5px 0 #b97a00;transition:opacity .25s,transform .25s}
+#sell:active{transform:translateY(4px);box-shadow:0 1px 0 #b97a00}
+#card:not(.armed) #sell{opacity:.35;transform:translateY(5px);box-shadow:none}#card:not(.armed) #pass{opacity:.35}
+#pass{min-height:46px;padding:0 16px;margin-top:6px;font:700 16px/1.2 var(--plain);text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:2px;transition:opacity .25s}
+#card :focus-visible{outline-color:var(--shell)}
+#fine{text-wrap:balance;font-size:14px;color:var(--mist)}
+#feathers{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#feathers i{position:absolute;top:-60px;height:44px;border-radius:90% 10% 80% 20%;box-shadow:inset 2px 0 0 rgba(18,50,59,.25);animation:drop linear 2 both}
+
+/* ---- the title */
+#title{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(var(--st) + 5vh) 18px calc(var(--sb) + 18px);overflow-y:auto}
+.titled{--rail:0px!important;--side:0px!important}
+.titled #hud,.titled #nav,.titled #panel,.titled #cue{visibility:hidden}
+#logo{position:relative;z-index:0;font-family:var(--slab);font-weight:700;color:var(--shell);--o:3px;text-align:center;line-height:1;text-shadow:calc(var(--o)*-1) 0 var(--ink),var(--o) 0 var(--ink),0 calc(var(--o)*-1) var(--ink),0 var(--o) var(--ink),-2px -2px var(--ink),2px -2px var(--ink),-2px 2px var(--ink),2px 2px var(--ink),0 5px var(--ink),0 7px var(--ink),0 8px var(--ink)}
+#logo small{display:block;font-size:clamp(30px,9vw,54px);transform:rotate(-5deg) translate(-12%,0)}
+#logo .big{display:inline-flex;font-size:clamp(44px,13.4vw,120px);letter-spacing:-.025em;margin-top:.04em;color:var(--yolk)}
+#logo .big b{display:block;font-weight:inherit;transform:translateY(calc(var(--y)*1em)) rotate(calc(var(--r)*1deg))}
+#logo .i{position:relative;transform:none!important}
+#logo .i::before{content:"";position:absolute;left:50%;bottom:100%;margin:0 0 -.27em -.105em;width:.21em;height:.21em;border-radius:50%;background:linear-gradient(var(--comb) 48%,#fff 48%);border:3px solid var(--ink);animation:bob 2.2s ease-in-out infinite}
+#logo .i::after{content:"";position:absolute;left:50%;bottom:calc(100% - .02em);width:3px;height:100vh;margin-left:-1px;background:var(--ink);opacity:.85;z-index:-1}
+#by{display:inline-block;margin-top:20px;font:700 16px/1.2 var(--plain);color:var(--ink);background:var(--shell);padding:6px 14px 7px;transform:rotate(1.5deg)}
+#form{position:relative;width:100%;max-width:400px;padding:20px 22px 18px;background:var(--paper);border:4px solid var(--ink);border-radius:26px 32px 24px 34px/30px 24px 34px 26px;box-shadow:0 7px 0 rgba(12,37,48,.45)}
+#form label{display:block;font:700 19px/1.2 var(--slab)}
+#name{width:100%;margin-top:9px}
+#start{display:block;width:100%;min-height:62px;margin-top:12px;border-radius:21px 25px 20px 27px;background:var(--comb);color:#fff;font:700 27px/1 var(--slab);box-shadow:0 5px 0 #8f2113}
+#start:active{transform:translateY(4px);box-shadow:0 1px 0 #8f2113}
+#title :focus-visible{outline-color:var(--ink)}
+#form p{font-size:14px;line-height:1.35;margin-top:15px;text-align:center}
+
+@keyframes pop{from{transform:scale(.7);opacity:0}}
+@keyframes stamp{from{transform:rotate(-30deg) scale(2.2);opacity:0}}
+@keyframes fade{from{opacity:0}}
+@keyframes arrive{from{transform:translateY(60px) rotate(-14deg) scale(.6)}}
+@keyframes grand{0%{transform:translateY(var(--drop,150px)) rotate(-8deg) scale(.7);opacity:0}25%,66%{transform:translateY(var(--drop,150px)) scale(var(--grand,1.3));opacity:1}}
+@keyframes run{to{background-position:48.55px 0}}
+@keyframes word{from{opacity:0;transform:translateY(.25em)}}
+#words span{display:inline-block}
+@keyframes rise{from{transform:translateY(40%);opacity:0}}
+@keyframes bob{50%{transform:translateY(-3px)}}
+@keyframes shake{25%{transform:translate(-2px,1px)}75%{transform:translate(2px,-1px)}}
+@keyframes drop{to{transform:translate(60px,115vh) rotate(520deg)}}
+
+@media (max-height:700px){#line .ends{display:none}#cue{top:calc(var(--st) + 66px);gap:7px}}
+/* a short phone: the words get the room */
+@media (max-height:700px) and (orientation:portrait){
+  #card{padding-top:calc(var(--st) + 8px);padding-bottom:calc(var(--sb) + 8px)}#bubble{margin-top:20px}#under{margin-top:10px}#who{font-size:22px}#sell{min-height:52px;margin-top:8px}#pass{margin-top:3px}#mark{width:52px;height:52px;font-size:11px}
+  .t5 #fishy,.t6 #fishy{min-height:136px;--grand:1.5;--drop:110px}.t3 #fine,.t4 #fine,.t5 #fine{display:none}.t6 #fine{line-height:1.25}
+}
+/* ---- wide: the tackle box stands open beside the water */
+@media (min-width:900px) and (min-height:481px){
+  :root{--side:380px}
+  #panel{left:auto;right:0;top:0;width:var(--side);height:auto;border-radius:0;padding-top:calc(var(--st) + 98px);padding-right:var(--sr);animation:none}
+  #panel::before{content:"";position:absolute;left:-13px;top:0;bottom:0;width:14px;background:radial-gradient(circle at 15px 50%,var(--ink) 14px,transparent 15px) 0 0/14px 26px repeat-y}
+  #panel header{padding:16px 22px 12px}#close{display:none}
+  #nav{left:auto;width:var(--side);top:0;bottom:auto;padding:calc(var(--st) + 16px) calc(var(--sr) + 14px) 8px 14px;background:var(--deep);z-index:1}
+  #nav button{height:66px}
+  #hud{padding:calc(var(--st) + 20px) 24px 0 calc(var(--sl) + 26px)}#cash{font-size:44px}#place{font-size:16px}
+  /* the shop works while a fish is on its card, so the cash stays in view */
+  .carded #hud{visibility:visible;z-index:1}.carded #sound{visibility:hidden}
+  #cue{top:calc(var(--st) + 104px)}#hint{font-size:19px;max-width:420px}
+  #fishy{flex-basis:260px}.t5 #fishy{min-height:min(32vh,340px)}.t6 #fishy{min-height:min(36vh,400px)}.t1 #words{font-size:64px}.t2 #words{font-size:36px}
+  #title{padding-top:7vh;padding-bottom:6vh}#logo{--o:4px}
+}
+/* ---- a phone on its side: the buttons go to the right edge, and the card stands in two columns */
+@media (max-height:480px) and (orientation:landscape){
+  :root{--rail:calc(78px + var(--sr))}
+  #nav{left:auto;top:0;width:var(--rail);padding:6px calc(var(--sr) + 4px) 6px 10px;grid-template-columns:1fr;grid-template-rows:repeat(4,1fr);background:radial-gradient(circle at 15px 50%,var(--ink) 14px,transparent 15px) 0 0/14px 26px repeat-y,linear-gradient(var(--ink),var(--ink)) 13px 0/100% 100% no-repeat}
+  #nav button{height:auto;min-height:44px}
+  #cue{top:calc(var(--st) + 12px);padding:0 150px}#cash{font-size:28px}
+  #panel{left:auto;top:0;height:auto;width:min(440px,72%);border-radius:28px 0 0 32px;padding-right:var(--sr);animation-name:slide}
+  #panel header{padding:14px 72px 8px 22px}#close{top:8px}
+  #card{right:0;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;column-gap:34px;justify-items:center;padding-top:calc(var(--st) + 10px);padding-bottom:calc(var(--sb) + 10px)}
+  #bubble{grid-area:1/1/3/2;align-self:center;justify-self:end;margin:0;max-height:100%}
+  #fishy{grid-area:1/2;height:100%;max-height:190px;align-self:end}#under{grid-area:2/2;margin-top:9px}
+  #tail{left:auto;right:-37px;top:26%;transform:rotate(90deg)}
+  #sell{min-height:52px;margin-top:8px;font-size:22px}#pass{margin-top:3px;min-height:44px}#who{font-size:21px}#fishy{--drop:0px;--grand:1.15}.t5 #fishy,.t6 #fishy{min-height:0}#mark{width:52px;height:52px;font-size:11px}
+  .t1 #words{font-size:46px}.t2 #words{font-size:27px}.t3 #words{font-size:22px}.t4 #words{font-size:18px}.t5 #words,.t6 #words{font-size:17px}
+  #title>div{align-self:flex-start}
+  #title{flex-direction:row;justify-content:space-between;align-items:center;gap:20px;padding:calc(var(--st) + 10px) calc(var(--sr) + 18px) calc(var(--sb) + 10px) calc(var(--sl) + 18px)}
+  #logo .big{font-size:clamp(44px,8.6vw,74px)}#logo small{font-size:34px}#form{max-width:320px;padding:14px 18px}#form p{margin-top:12px}#start{min-height:52px}
+}
+@keyframes slide{from{transform:translateX(40%);opacity:0}}
+.still *,.still *::before,.still *::after{animation:none!important;transition:none!important}
+</style>
+</head>
+<body class="titled">
+<canvas id="scene" tabindex="0" role="button" aria-label="The dock. Press Space to cast, press again when a fish bites, then hold to reel it in and let go when the line gets tight."></canvas>
+
+<div id="hud">
+  <div id="purse"><div id="cash">$0</div><div id="place">Puddle Pond</div></div>
+  <button id="sound" type="button" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="#12323b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path fill="#12323b" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="yes" d="M15.5 9.2c1.5 1.6 1.5 4 0 5.6M18.4 6.6c3 3 3 7.800 0 10.800"/><path class="no" d="M16 9.500l5 5M21 9.500l-5 5"/></svg></button>
+</div>
+<div id="cue">
+  <div id="hint" hidden></div>
+  <div id="line" hidden><div class="track"><div id="pull"></div></div><div class="ends" aria-hidden="true"><span>slack</span><span>snap</span></div></div>
+</div>
+
+<nav id="nav" aria-label="Tackle box">
+  <button id="tab-gear" type="button" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M15 3.500v12.500a5 5 0 0 1-10 .500l3 2M15 3.500a1.800 1.800 0 1 0-.1 0"/><path d="M18.500 9.500l3 1.500-3 1.500"/></svg>Gear</button>
+  <button id="tab-places" type="button" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M12 3v20M5 5.500h13l3.500 3-3.500 3H5zM19 14.500H8.500l-3 2.500 3 2.500H19z"/></svg>Places</button>
+  <button id="tab-fish" type="button" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M2.500 13c4-6.500 11-7 15.500-1.500l5-4c-1 3.500-1 7.500 0 11l-5-4C13.500 20 6.500 19.500 2.500 13z"/><path d="M8 11.500v.1"/></svg>Fish</button>
+  <button id="tab-kept" type="button" aria-expanded="false" aria-controls="panel"><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M4.500 4.500c5-1.500 12-1.500 17 0 1.500 4 1.500 8 0 12-3 .800-6 1.200-9 1.200L7 22.500l.5-5.200-3-.800c-1.500-4-1.500-8 0-12z"/><path d="M13 14c-3-2-4-3.200-4-4.600 0-2.200 3-2.600 4-.6 1-2 4-1.600 4 .6 0 1.400-1 2.600-4 4.600z"/></svg>Kept</button>
+</nav>
+
+<div id="shade" hidden></div>
+<section id="panel" aria-labelledby="head" hidden>
+  <header><h2 id="head" tabindex="-1">Gear</h2><p id="sub"></p><button id="close" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16"/></svg></button></header>
+  <div id="inside"></div>
+</section>
+
+<section id="card" role="dialog" aria-label="Your catch" tabindex="-1" hidden>
+  <div id="feathers" aria-hidden="true"></div>
+  <div id="fishy"><canvas id="face" aria-hidden="true"></canvas></div>
+  <div id="bubble"><svg id="tail" viewBox="0 0 46 38" aria-hidden="true"><path d="M4 38C8 26 9 14 5 2c9 10 21 20 37 36" fill="#fffaf0" stroke="#12323b" stroke-width="4" stroke-linejoin="round"/></svg><div id="words"></div></div>
+  <div id="under">
+    <div id="name-plate"><div><h2 id="who"></h2><p id="lb"></p></div><div id="mark" hidden></div></div>
+    <button id="sell" type="button" aria-disabled="true">Sell</button>
+    <button id="pass" type="button" aria-disabled="true">Pass it on</button>
+    <p id="fine"></p>
+  </div>
+</section>
+
+<main id="title">
+  <div style="text-align:center">
+    <h1 id="logo" aria-label="Fishing for Compliments"><small aria-hidden="true">Fishing for</small><span class="big" aria-hidden="true"><b style="--y:.05;--r:-5">C</b><b style="--y:.01;--r:3">o</b><b style="--y:-.02;--r:-2">m</b><b style="--y:-.03;--r:3">p</b><b style="--y:-.02;--r:-2">l</b><b class="i" style="--y:.01;--r:0">&#305;</b><b style="--y:.03;--r:3">m</b><b style="--y:.04;--r:-3">e</b><b style="--y:.02;--r:3">n</b><b style="--y:0;--r:-3">t</b><b style="--y:-.03;--r:5">s</b></span></h1>
+    <p id="by">by Chicken Studios</p>
+  </div>
+  <form id="form" autocomplete="off">
+    <label for="name">What should the fish call you?</label>
+    <input id="name" type="text" maxlength="20" placeholder="friend" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
+    <button id="start" type="submit">Go fishing</button>
+    <p>Only the fish will know. Your name never leaves this browser.</p>
+  </form>
+</main>
+<div id="say" class="off" aria-live="polite"></div>
+
+<script src="data.js"></script>
+<script src="words.js"></script>
+<script src="fish.js"></script>
+<script src="scene.js"></script>
+<script src="sound.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
